@@ -1,0 +1,948 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chẩn đoán tổn thương da — Hybrid Grad-CAM + MobileSAM + SVM</title>
+  <style>
+    :root {
+      --bg: #f3f6fa;
+      --card: #ffffff;
+      --border: #d9e2ec;
+      --text: #102a43;
+      --muted: #52606d;
+      --primary: #1a5276;
+      --primary-hover: #143f5c;
+      --accent: #2e86ab;
+      --normal: #1f7a4d;
+      --normal-bg: #e7f6ee;
+      --warn: #b45309;
+      --warn-bg: #fef3c7;
+      --danger: #b42318;
+      --danger-bg: #fee4e2;
+      --shadow: 0 4px 16px rgba(16, 42, 67, 0.06);
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px 18px 40px;
+    }
+
+    header {
+      background: linear-gradient(135deg, #1a5276 0%, #2471a3 100%);
+      color: #fff;
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    header h1 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    header p {
+      font-size: 0.9rem;
+      opacity: 0.9;
+      margin-top: 2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #facc15;
+    }
+    .status-dot.ready { background: #4ade80; }
+    .status-dot.error { background: #f87171; }
+
+    .grid-top {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 920px) {
+      .grid-top { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .card-title {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--primary);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .dropzone {
+      border: 2px dashed #9fb3c8;
+      background: #f8fafc;
+      border-radius: 12px;
+      padding: 20px 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      position: relative;
+      min-height: 220px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: #edf6fb;
+    }
+
+    .dropzone img.preview {
+      max-width: 100%;
+      max-height: 240px;
+      border-radius: 8px;
+      object-fit: contain;
+    }
+
+    .dropzone-hint {
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .dropzone-sub {
+      color: #7b8794;
+      font-size: 0.78rem;
+    }
+
+    .file-meta {
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      word-break: break-all;
+      min-height: 18px;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    button.btn {
+      flex: 1;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    button.btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+    button.btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    button.btn-primary:disabled { background: #9fb3c8; cursor: not-allowed; }
+
+    button.btn-ghost {
+      flex: 0 0 auto;
+      background: #edf2f7;
+      color: var(--text);
+    }
+    button.btn-ghost:hover:not(:disabled) { background: #d9e2ec; }
+
+    .error-box {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--danger-bg);
+      color: var(--danger);
+      font-size: 0.86rem;
+      border: 1px solid #fecdca;
+    }
+
+    .loading-state {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 50px 16px;
+      gap: 12px;
+      color: var(--muted);
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid #d9e2ec;
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .empty-result {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      min-height: 280px;
+      color: var(--muted);
+      font-size: 0.92rem;
+      padding: 20px;
+    }
+
+    .result-banner {
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .result-banner.normal { background: var(--normal-bg); color: var(--normal); border: 1px solid #a7f3d0; }
+    .result-banner.lesion { background: var(--danger-bg); color: var(--danger); border: 1px solid #fecdca; }
+
+    .result-label {
+      font-size: 1.35rem;
+      font-weight: 800;
+    }
+    .result-sub {
+      font-size: 0.82rem;
+      opacity: 0.9;
+    }
+    .conf-badge {
+      font-size: 1.2rem;
+      font-weight: 800;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.78);
+    }
+
+    .bar-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 190px 1fr 64px;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.88rem;
+    }
+
+    @media (max-width: 560px) {
+      .bar-row { grid-template-columns: 135px 1fr 56px; font-size: 0.8rem; }
+    }
+
+    .bar-track {
+      height: 11px;
+      background: #e6edf3;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: #627d98;
+      transition: width 0.4s ease;
+    }
+    .bar-fill.top { background: var(--primary); }
+    .bar-fill.normal-top { background: var(--normal); }
+
+    .bar-pct {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .metric-box {
+      background: #f8fafc;
+      border: 1px solid #e4ebf2;
+      border-radius: 10px;
+      padding: 9px 11px;
+    }
+    .metric-k { font-size: 0.74rem; color: var(--muted); }
+    .metric-v { font-size: 0.92rem; font-weight: 700; color: var(--text); margin-top: 2px; }
+
+    details.keras-details {
+      margin-top: 12px;
+      background: #f8fafc;
+      border: 1px solid #e4ebf2;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 0.84rem;
+    }
+    details.keras-details summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--primary);
+    }
+    details.keras-details .keras-list {
+      margin-top: 8px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 6px;
+    }
+
+    .images-section { display: none; margin-bottom: 18px; }
+
+    .images-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+    }
+
+    @media (max-width: 1080px) { .images-grid { grid-template-columns: repeat(3, 1fr); } }
+    @media (max-width: 640px)  { .images-grid { grid-template-columns: repeat(1, 1fr); } }
+
+    .img-card {
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      overflow: hidden;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .img-card-head {
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--primary);
+      background: #fff;
+      border-bottom: 1px solid #e6edf3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .dl-link {
+      text-decoration: none;
+      font-size: 0.75rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .dl-link:hover { text-decoration: underline; }
+
+    .img-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px;
+      background: #0f172a;
+      min-height: 170px;
+      cursor: zoom-in;
+    }
+    .img-wrap img {
+      max-width: 100%;
+      max-height: 220px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .history-section { display: none; }
+    .history-list {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 10px;
+      padding-bottom: 4px;
+    }
+    .history-item {
+      flex: 0 0 190px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px;
+      background: #f8fafc;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      transition: border-color 0.15s ease;
+    }
+    .history-item:hover { border-color: var(--accent); }
+    .history-item img {
+      width: 48px;
+      height: 48px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .history-info { min-width: 0; font-size: 0.78rem; }
+    .history-info .h-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+    }
+    .history-info .h-pred { color: var(--primary); font-weight: 700; }
+    .history-info .h-time { color: var(--muted); font-size: 0.72rem; }
+
+    .disclaimer {
+      margin-top: 18px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+      padding: 0 10px;
+    }
+
+    .lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.86);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      max-width: 92vw;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .lightbox-inner img {
+      max-width: 90vw;
+      max-height: 82vh;
+      border-radius: 8px;
+      background: #000;
+    }
+    .lightbox-caption {
+      color: #f1f5f9;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+    .lightbox-close {
+      position: fixed;
+      top: 16px;
+      right: 22px;
+      background: rgba(255, 255, 255, 0.16);
+      border: none;
+      color: #fff;
+      font-size: 1.5rem;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+    .lightbox-close:hover { background: rgba(255, 255, 255, 0.28); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Chẩn đoán tổn thương da — Local AI</h1>
+        <p>Pipeline: Double CBAM Grad-CAM + CIE Lab / MobileSAM → 4343 đặc trưng (Color, GLCM, LBP, HOG, ResNet50) → Scaler → PCA → SVM</p>
+      </div>
+      <div class="status-pill" id="statusPill">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Đang kiểm tra mô hình...</span>
+      </div>
+    </header>
+
+    <div class="grid-top">
+      <section class="card">
+        <div class="card-title">Tải ảnh da cần kiểm tra</div>
+        <div class="dropzone" id="dropzone" tabindex="0">
+          <input type="file" id="fileInput" accept="image/*" hidden />
+          <img id="previewImg" class="preview" alt="Xem trước ảnh" style="display:none;" />
+          <div id="dropPrompt">
+            <div style="font-size:2rem; margin-bottom:6px;">📷</div>
+            <div class="dropzone-hint"><strong>Kéo thả ảnh vào đây</strong> hoặc bấm để chọn tệp</div>
+            <div class="dropzone-sub">Hỗ trợ JPG, PNG, BMP, WEBP (tối đa 15 MB) • Có thể dán Ctrl+V</div>
+          </div>
+        </div>
+        <div class="file-meta" id="fileMeta"></div>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary" id="predictBtn" disabled>Phân tích ảnh</button>
+          <button type="button" class="btn btn-ghost" id="clearBtn" style="display:none;">Xóa</button>
+        </div>
+
+        <div class="error-box" id="errorBox"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Kết quả phân loại SVM (Scaler → PCA → SVM)</span>
+          <span id="elapsedTag" style="font-size:0.8rem; color:var(--muted); font-weight:500;"></span>
+        </div>
+
+        <div class="empty-result" id="emptyResult">
+          Chọn một ảnh tổn thương da bên trái rồi bấm <strong>Phân tích ảnh</strong> để xem xác suất 4 lớp và bộ ảnh phân đoạn Hybrid.
+        </div>
+
+        <div class="loading-state" id="loadingState">
+          <div class="spinner"></div>
+          <div><strong>Đang chạy suy luận cục bộ...</strong></div>
+          <div style="font-size:0.82rem;">Grad-CAM (Double CBAM) → CIE Lab / MobileSAM → Trích xuất 4343 đặc trưng & ResNet50 → PCA → SVM</div>
+        </div>
+
+        <div id="resultContent" style="display:none;">
+          <div class="result-banner" id="resultBanner">
+            <div>
+              <div class="result-sub">Dự đoán cuối cùng (SVM)</div>
+              <div class="result-label" id="predLabel">—</div>
+            </div>
+            <div class="conf-badge" id="predConf">—</div>
+          </div>
+
+          <div class="bar-group" id="probBars"></div>
+
+          <div class="metrics-grid" id="metricsGrid"></div>
+
+          <details class="keras-details" id="kerasDetails">
+            <summary>Xem thêm xác suất nhánh trung gian Double CBAM (Keras)</summary>
+            <div class="keras-list" id="kerasList"></div>
+          </details>
+        </div>
+      </section>
+    </div>
+
+    <section class="card images-section" id="imagesSection">
+      <div class="card-title">
+        <span>Trực quan hóa quá trình phân đoạn Hybrid</span>
+        <span style="font-size:0.78rem; color:var(--muted); font-weight:400;">Bấm vào từng ảnh để phóng to</span>
+      </div>
+      <div class="images-grid" id="imagesGrid"></div>
+    </section>
+
+    <section class="card history-section" id="historySection">
+      <div class="card-title">Lịch sử trong phiên làm việc (không lưu lên ổ đĩa)</div>
+      <div class="history-list" id="historyList"></div>
+    </section>
+
+    <p class="disclaimer">
+      Lưu ý: Hệ thống chỉ phục vụ mục đích học tập, nghiên cứu và tham khảo thị giác máy tính; không thay thế chẩn đoán hoặc chỉ định của bác sĩ.
+    </p>
+  </div>
+
+  <div class="lightbox" id="lightbox">
+    <button type="button" class="lightbox-close" id="lightboxClose" aria-label="Đóng">×</button>
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="Ảnh phóng to" />
+      <div class="lightbox-caption" id="lightboxCaption"></div>
+    </div>
+  </div>
+
+  <script>
+    const BRANCH_MAP = {
+      normal_skip: "Bỏ qua khoanh vùng (Da bình thường / p < 50%)",
+      measles_cielab: "Nhánh Sởi: CIE Lab + Grad-CAM",
+      mobilesam_bbox: "Nhánh Nốt rời: Đa BBox + MobileSAM",
+      no_valid_skin_scores: "Không tìm thấy điểm da hợp lệ",
+    };
+
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    const previewImg = document.getElementById("previewImg");
+    const dropPrompt = document.getElementById("dropPrompt");
+    const fileMeta = document.getElementById("fileMeta");
+    const predictBtn = document.getElementById("predictBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const errorBox = document.getElementById("errorBox");
+
+    const emptyResult = document.getElementById("emptyResult");
+    const loadingState = document.getElementById("loadingState");
+    const resultContent = document.getElementById("resultContent");
+    const elapsedTag = document.getElementById("elapsedTag");
+    const resultBanner = document.getElementById("resultBanner");
+    const predLabel = document.getElementById("predLabel");
+    const predConf = document.getElementById("predConf");
+    const probBars = document.getElementById("probBars");
+    const metricsGrid = document.getElementById("metricsGrid");
+    const kerasList = document.getElementById("kerasList");
+    const imagesSection = document.getElementById("imagesSection");
+    const imagesGrid = document.getElementById("imagesGrid");
+    const historySection = document.getElementById("historySection");
+    const historyList = document.getElementById("historyList");
+
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+    const lightboxCaption = document.getElementById("lightboxCaption");
+    const lightboxClose = document.getElementById("lightboxClose");
+
+    let selectedFile = null;
+    let previewObjectUrl = null;
+    let isRunning = false;
+    const sessionHistory = [];
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.style.display = "block";
+    }
+    function hideError() {
+      errorBox.textContent = "";
+      errorBox.style.display = "none";
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch("/api/health");
+        if (!res.ok) throw new Error("Server chưa sẵn sàng");
+        const data = await res.json();
+        statusDot.className = "status-dot ready";
+        statusText.textContent = `Sẵn sàng • ${data.device.toUpperCase()} • ${data.expected_features}→${data.pca_components} chiều`;
+      } catch (err) {
+        statusDot.className = "status-dot error";
+        statusText.textContent = "Chưa kết nối được model";
+      }
+    }
+
+    function setFile(file) {
+      hideError();
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        showError("Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, BMP, WEBP).");
+        return;
+      }
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+      selectedFile = file;
+      previewObjectUrl = URL.createObjectURL(file);
+      previewImg.src = previewObjectUrl;
+      previewImg.style.display = "block";
+      dropPrompt.style.display = "none";
+      const sizeKb = (file.size / 1024).toFixed(1);
+      fileMeta.textContent = `${file.name || "clipboard-image.png"} (${sizeKb} KB)`;
+      predictBtn.disabled = false;
+      clearBtn.style.display = "inline-block";
+    }
+
+    function clearSelection() {
+      hideError();
+      if (previewObjectUrl) {
+        URL.revokeObjectURL(previewObjectUrl);
+        previewObjectUrl = null;
+      }
+      selectedFile = null;
+      fileInput.value = "";
+      previewImg.style.display = "none";
+      previewImg.src = "";
+      dropPrompt.style.display = "block";
+      fileMeta.textContent = "";
+      predictBtn.disabled = true;
+      clearBtn.style.display = "none";
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    fileInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) setFile(e.target.files[0]);
+    });
+
+    ["dragenter", "dragover"].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((ev) => {
+      dropzone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+      });
+    });
+    dropzone.addEventListener("drop", (e) => {
+      const files = e.dataTransfer?.files;
+      if (files && files[0]) setFile(files[0]);
+    });
+
+    document.addEventListener("paste", (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (blob) {
+            setFile(blob);
+            break;
+          }
+        }
+      }
+    });
+
+    clearBtn.addEventListener("click", clearSelection);
+
+    function openLightbox(src, caption) {
+      lightboxImg.src = src;
+      lightboxCaption.textContent = caption;
+      lightbox.classList.add("open");
+    }
+    function closeLightbox() {
+      lightbox.classList.remove("open");
+      lightboxImg.src = "";
+    }
+    lightboxClose.addEventListener("click", closeLightbox);
+    lightbox.addEventListener("click", (e) => {
+      if (e.target === lightbox) closeLightbox();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
+
+    function renderResult(data) {
+      emptyResult.style.display = "none";
+      loadingState.style.display = "none";
+      resultContent.style.display = "block";
+      imagesSection.style.display = "block";
+
+      const isNormal = data.prediction.toLowerCase() === "normal";
+      resultBanner.className = "result-banner " + (isNormal ? "normal" : "lesion");
+      predLabel.textContent = data.prediction_vi || data.prediction;
+      predConf.textContent = data.confidence !== null ? `${data.confidence.toFixed(2)}%` : "Không có %";
+      elapsedTag.textContent = `Thời gian: ${data.elapsed_sec}s • ${data.image_size}`;
+
+      // Probability bars (SVM)
+      probBars.textContent = "";
+      if (data.probabilities && data.probabilities.length > 0) {
+        data.probabilities.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "bar-row";
+
+          const lbl = document.createElement("div");
+          lbl.textContent = item.label_vi;
+
+          const track = document.createElement("div");
+          track.className = "bar-track";
+
+          const fill = document.createElement("div");
+          const isTop = item.label === data.prediction;
+          fill.className = "bar-fill" + (isTop ? (isNormal ? " normal-top" : " top") : "");
+          fill.style.width = `${Math.max(0, Math.min(100, item.prob)).toFixed(2)}%`;
+          track.appendChild(fill);
+
+          const pct = document.createElement("div");
+          pct.className = "bar-pct";
+          pct.textContent = `${item.prob.toFixed(2)}%`;
+
+          row.append(lbl, track, pct);
+          probBars.appendChild(row);
+        });
+      }
+
+      // Metrics cards
+      metricsGrid.textContent = "";
+      const branchLabel = BRANCH_MAP[data.hybrid.branch_used] || data.hybrid.branch_used;
+      const metrics = [
+        { k: "Nhánh phân đoạn", v: branchLabel },
+        { k: "Số vùng phát hiện", v: String(data.hybrid.num_lesions_orig) },
+        { k: "Tỷ lệ diện tích Mask", v: `${data.hybrid.area_ratio_orig_pct.toFixed(2)}%` },
+        { k: "Số BBox gửi MobileSAM", v: String(data.hybrid.sam_prompts_count) },
+        { k: "Vector đặc trưng", v: `${data.feature_dim} → ${data.pca_dim}` },
+        { k: "Thiết bị suy luận", v: data.device.toUpperCase() },
+      ];
+      metrics.forEach((m) => {
+        const box = document.createElement("div");
+        box.className = "metric-box";
+        const k = document.createElement("div");
+        k.className = "metric-k";
+        k.textContent = m.k;
+        const v = document.createElement("div");
+        v.className = "metric-v";
+        v.textContent = m.v;
+        box.append(k, v);
+        metricsGrid.appendChild(box);
+      });
+
+      // Keras probabilities
+      kerasList.textContent = "";
+      (data.hybrid.keras_probs || []).forEach((item) => {
+        const div = document.createElement("div");
+        div.textContent = `${item.label_vi}: ${item.prob.toFixed(2)}%`;
+        kerasList.appendChild(div);
+      });
+
+      // 5 visual panels
+      imagesGrid.textContent = "";
+      const safeStem = (data.filename || "skin").replace(/\.[^.]+$/, "");
+      const panels = [
+        { title: "1. Ảnh gốc", src: data.images.original, suffix: "original" },
+        { title: "2. Đổi màu (Hybrid)", src: data.images.recolored, suffix: "doi_mau" },
+        { title: "3. Khoanh viền (Hybrid)", src: data.images.contoured, suffix: "khoanh_vien" },
+        { title: "4. Mask nhị phân", src: data.images.mask, suffix: "mask" },
+        { title: "5. Grad-CAM Heatmap", src: data.images.gradcam, suffix: "gradcam" },
+      ];
+      panels.forEach((p) => {
+        const card = document.createElement("div");
+        card.className = "img-card";
+
+        const head = document.createElement("div");
+        head.className = "img-card-head";
+        const titleSpan = document.createElement("span");
+        titleSpan.textContent = p.title;
+        const dl = document.createElement("a");
+        dl.className = "dl-link";
+        dl.href = p.src;
+        dl.download = `${safeStem}_${p.suffix}.png`;
+        dl.textContent = "Tải";
+        head.append(titleSpan, dl);
+
+        const wrap = document.createElement("div");
+        wrap.className = "img-wrap";
+        const img = document.createElement("img");
+        img.src = p.src;
+        img.alt = p.title;
+        wrap.addEventListener("click", () => openLightbox(p.src, `${p.title} — ${data.filename}`));
+        wrap.appendChild(img);
+
+        card.append(head, wrap);
+        imagesGrid.appendChild(card);
+      });
+    }
+
+    function renderHistory() {
+      if (sessionHistory.length === 0) {
+        historySection.style.display = "none";
+        return;
+      }
+      historySection.style.display = "block";
+      historyList.textContent = "";
+      sessionHistory.forEach((entry) => {
+        const item = document.createElement("div");
+        item.className = "history-item";
+        item.addEventListener("click", () => renderResult(entry.data));
+
+        const thumb = document.createElement("img");
+        thumb.src = entry.data.images.original;
+        thumb.alt = entry.data.filename;
+
+        const info = document.createElement("div");
+        info.className = "history-info";
+        const name = document.createElement("div");
+        name.className = "h-name";
+        name.textContent = entry.data.filename;
+        const pred = document.createElement("div");
+        pred.className = "h-pred";
+        const confTxt = entry.data.confidence !== null ? ` (${entry.data.confidence.toFixed(1)}%)` : "";
+        pred.textContent = entry.data.prediction + confTxt;
+        const timeEl = document.createElement("div");
+        timeEl.className = "h-time";
+        timeEl.textContent = entry.time;
+        info.append(name, pred, timeEl);
+
+        item.append(thumb, info);
+        historyList.appendChild(item);
+      });
+    }
+
+    predictBtn.addEventListener("click", async () => {
+      if (!selectedFile || isRunning) return;
+      hideError();
+      isRunning = true;
+      predictBtn.disabled = true;
+      clearBtn.disabled = true;
+      emptyResult.style.display = "none";
+      resultContent.style.display = "none";
+      loadingState.style.display = "flex";
+
+      try {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
+
+        const res = await fetch("/api/predict", {
+          method: "POST",
+          body: formData,
+        });
+        const payload = await res.json();
+        if (!res.ok) {
+          throw new Error(payload.detail || "Đã xảy ra lỗi khi phân tích ảnh.");
+        }
+
+        renderResult(payload);
+
+        const now = new Date().toLocaleTimeString("vi-VN");
+        sessionHistory.unshift({ time: now, data: payload });
+        if (sessionHistory.length > 10) sessionHistory.pop();
+        renderHistory();
+      } catch (err) {
+        loadingState.style.display = "none";
+        emptyResult.style.display = "flex";
+        showError(err.message || "Không thể kết nối đến máy chủ local.");
+      } finally {
+        isRunning = false;
+        predictBtn.disabled = !selectedFile;
+        clearBtn.disabled = false;
+      }
+    });
+
+    checkHealth();
+  </script>
+</body>
+</html>

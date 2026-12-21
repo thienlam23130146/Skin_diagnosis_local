@@ -1,0 +1,19 @@
+# Virtual environment & Python cache
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# IDE / OS / Env
+.env
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Model weights (keep empty models/ folder via .gitkeep)
+models/*
+!models/.gitkeep
+mobile_sam.pt
+
+.gitignore
+
